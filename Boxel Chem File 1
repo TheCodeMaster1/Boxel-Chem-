@@ -1,0 +1,179 @@
+// chemistry_mod.js
+// Paste this entire file into your Sandboxels mods folder and enable it in Mod Manager.
+
+// Self-contained chemistry mod: chemicals that combine into new chemicals + by-products.
+// Uses existing game elements (like "water", "smoke") when available; otherwise creates chem_* fallbacks.
+
+(function(){
+  if (typeof elements === "undefined") {
+    console.error("chemistry_mod: 'elements' object not found. This file must be loaded inside Sandboxels.");
+    return;
+  }
+
+  const has = (name)=>!!elements[name];
+  const pref = (name)=>("chem_" + name); // prefix for our fallback elements
+
+  // Safe add: don't overwrite existing elements, but log.
+  function safeAdd(name, def){
+    if(has(name)){
+      console.warn(`chemistry_mod: element "${name}" already exists — skipping add.`);
+      return;
+    }
+    elements[name] = def;
+  }
+
+  // Pick an element name: prefer base name if it exists, otherwise use prefixed fallback.
+  function pick(name){
+    return has(name) ? name : pref(name);
+  }
+
+  // Add a reciprocal pairwise reaction between a and b that yields product1 and (optionally) byproduct product2.
+  // aName and bName should be strings of element keys (can be existing or our prefixed ones).
+  function addReactionPair(aName, bName, product1, product2){
+    // ensure both source elements exist
+    if(!elements[aName] || !elements[bName]){
+      console.warn(`chemistry_mod: can't add reaction; missing source element "${aName}" or "${bName}"`);
+      return;
+    }
+    if(!elements[aName].reactions) elements[aName].reactions = {};
+    if(!elements[bName].reactions) elements[bName].reactions = {};
+
+    elements[aName].reactions[bName] = { elem1: product1, elem2: (product2 || null) };
+    elements[bName].reactions[aName] = { elem1: product1, elem2: (product2 || null) };
+  }
+
+  // Minimal behavior fallbacks (use game's behavior constants if available)
+  const GAS_BEHAVIOR = (typeof behaviors !== "undefined" && behaviors.GAS) ? behaviors.GAS : [];
+  const LIQUID_BEHAVIOR = (typeof behaviors !== "undefined" && behaviors.LIQUID) ? behaviors.LIQUID : [];
+  const SOLID_BEHAVIOR = (typeof behaviors !== "undefined" && behaviors.SOLID) ? behaviors.SOLID : [];
+
+  // ------------------------
+  //  Element definitions (use chem_ prefix for our custom elements)
+  // ------------------------
+  safeAdd(pref("hydrogen"), {
+    color: "#E6F7FF",
+    behavior: GAS_BEHAVIOR,
+    category: "gases",
+    state: "gas",
+    reactions: {}
+  });
+
+  safeAdd(pref("oxygen"), {
+    color: "#D6F7FF",
+    behavior: GAS_BEHAVIOR,
+    category: "gases",
+    state: "gas",
+    reactions: {}
+  });
+
+  safeAdd(pref("carbon"), {
+    color: "#444444",
+    behavior: SOLID_BEHAVIOR,
+    category: "solids",
+    state: "solid",
+    reactions: {}
+  });
+
+  safeAdd(pref("nitrogen"), {
+    color: "#CFE9FF",
+    behavior: GAS_BEHAVIOR,
+    category: "gases",
+    state: "gas",
+    reactions: {}
+  });
+
+  // Products / intermediates (our own fallbacks)
+  safeAdd(pref("water"), {
+    // if the base game already has "water", pick("water") will resolve to that instead.
+    color: "#3cf",
+    behavior: LIQUID_BEHAVIOR,
+    category: "liquids",
+    state: "liquid",
+    reactions: {}
+  });
+
+  safeAdd(pref("carbon_dioxide"), {
+    color: "#BFD8FF",
+    behavior: GAS_BEHAVIOR,
+    category: "gases",
+    state: "gas",
+    reactions: {}
+  });
+
+  safeAdd(pref("methane"), {
+    color: "#FFE4B5",
+    behavior: GAS_BEHAVIOR,
+    category: "gases",
+    state: "gas",
+    reactions: {}
+  });
+
+  safeAdd(pref("ammonia"), {
+    color: "#DDF7FF",
+    behavior: LIQUID_BEHAVIOR,
+    category: "liquids",
+    state: "liquid",
+    reactions: {}
+  });
+
+  safeAdd(pref("smoke"), {
+    color: ["#555555","#777777"],
+    behavior: GAS_BEHAVIOR,
+    category: "gases",
+    state: "gas",
+    reactions: {}
+  });
+
+  safeAdd(pref("spark"), {
+    color: "#FFD57E",
+    behavior: SOLID_BEHAVIOR,
+    category: "solids",
+    state: "solid",
+    // sparks are inert here (no tick) — they're just a visible by-product. You can edit to add a short-lived tick if desired.
+    reactions: {}
+  });
+
+  // ------------------------
+  //  Reactions (pairwise)
+  //  NOTE: we prefer built-in 'water' or 'smoke' if they exist. If not, we use our 'chem_*' fallbacks.
+  // ------------------------
+  const WATER_NAME = pick("water");          // prefer built-in "water" if present
+  const SMOKE_NAME = pick("smoke");          // prefer built-in "smoke" if present
+  const SPARK_NAME = pick("spark");
+
+  // Hydrogen + Oxygen -> Water + Spark (explosive combination in reality; here it's instantaneous conversion)
+  addReactionPair(pref("hydrogen"), pref("oxygen"), WATER_NAME, SPARK_NAME);
+
+  // Carbon + Oxygen -> Carbon Dioxide + Smoke
+  addReactionPair(pref("carbon"), pref("oxygen"), pick("carbon_dioxide"), SMOKE_NAME);
+
+  // Carbon + Hydrogen -> Methane (simple pairwise approximation)
+  addReactionPair(pref("carbon"), pref("hydrogen"), pick("methane"), null);
+
+  // Methane + Oxygen -> Carbon Dioxide + Water (combustion)  (water falls back to game's water element if present)
+  addReactionPair(pref("methane"), pref("oxygen"), pick("carbon_dioxide"), WATER_NAME);
+
+  // Nitrogen + Hydrogen -> Ammonia + Water (byproduct)
+  addReactionPair(pref("nitrogen"), pref("hydrogen"), pick("ammonia"), WATER_NAME);
+
+  // Small example extra: ammonia + oxygen -> nitrogen + water (simple reversible-ish step)
+  addReactionPair(pref("ammonia"), pref("oxygen"), pref("nitrogen"), WATER_NAME);
+
+  // ------------------------
+  //  Extra convenience: allow base-game variants to react with our chemicals
+  //  (If a base-game element like "water" exists, allow it to react with our hydrogen -> produce water (no-op) )
+  // ------------------------
+  // If the real water exists, make it accept hydrogen+oxygen by turning them into water (keeps behavior consistent).
+  if(has("water")){
+    if(!elements["water"].reactions) elements["water"].reactions = {};
+    // hydrogen -> water when touching oxygen: set both sides so the collision works consistently
+    elements["water"].reactions[pref("hydrogen")] = { elem1: "water", elem2: SPARK_NAME };
+    elements["water"].reactions[pref("oxygen")] = { elem1: "water", elem2: SPARK_NAME };
+  }
+
+  // Final log
+  console.log("chemistry_mod: chemical elements & reactions loaded. Elements added (if not present):",
+    Object.keys(elements).filter(k => k.indexOf("chem_") === 0 || k.indexOf("chem") === 0).slice(0,20)
+  );
+
+})(); // end IIFE
